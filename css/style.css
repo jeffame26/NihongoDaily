@@ -49,7 +49,7 @@
 
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-html { height: 100%; -webkit-text-size-adjust: 100%; }
+html { height: 100%; overflow-x: clip; /* 有這行，body 的 clip 才會真的裁掉平移中的畫面 */ -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   min-height: 100%;
@@ -88,6 +88,10 @@ summary.press { background: var(--press); }
 .page { padding-top: calc(28px + env(safe-area-inset-top)); display: grid; gap: 24px; }
 .band { background: var(--band); color: var(--band-ink); padding-block: calc(24px + env(safe-area-inset-top)) 28px; }
 .band .soft { color: var(--band-soft); }
+
+/* 換頁平移：.ghost 是移出中的舊畫面 */
+.ghost { position: fixed; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+#view.moving { pointer-events: none; } /* 移動中不接受點擊，避免連點跳過一張 */
 
 /* ---------- 按鈕 ---------- */
 .btn {
@@ -232,8 +236,18 @@ dialog {
   border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 640px; max-height: 92%;
   background: var(--bg); color: var(--ink); border-radius: 18px 18px 0 0; overflow: auto;
 }
-dialog::backdrop { background: rgb(8 11 32 / .55); }
-dialog .card { padding: 20px 20px calc(24px + env(safe-area-inset-bottom)); }
+dialog::backdrop { background: rgb(8 11 32 / .55); opacity: var(--dim, 1); transition: opacity .2s; }
+dialog { overscroll-behavior: none; transition: transform .28s cubic-bezier(.32,.72,0,1); }
+html:has(dialog[open]) { overflow: hidden; } /* 滑動視窗時，後面的頁面不要跟著動 */
+.grip { position: sticky; top: 0; z-index: 1; height: 28px; display: grid; place-items: center; background: var(--bg); touch-action: none; }
+.grip::before { content: ""; width: 44px; height: 5px; border-radius: 3px; background: var(--grid); }
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: rise .32s cubic-bezier(.32,.72,0,1); }
+  dialog[open]::backdrop { animation: dim .24s; }
+}
+@keyframes rise { from { transform: translateY(100%); } }
+@keyframes dim { from { opacity: 0; } }
+dialog .card { padding: 4px 20px calc(24px + env(safe-area-inset-bottom)); }
 @media (min-width: 700px) { dialog { margin: auto; border-radius: 18px; } }
 
 #toast { position: fixed; z-index: 9; left: 16px; right: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); display: grid; justify-items: center; pointer-events: none; }

@@ -1,5 +1,5 @@
 // 離線快取。每次釋出新內容都要改 VERSION，手機才會收到更新。
-const VERSION = '2026-12-24.2';
+const VERSION = '2026-12-24.3';
 const CACHE = `nihongodaily-${VERSION}`;
 const FILES = [
   './',

@@ -94,9 +94,54 @@ function facts(card) {
   return `<dl class="facts">${rows.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>`;
 }
 
-function show(html, { lesson = false } = {}) {
+/* ---------- 換頁平移 ---------- */
+
+const EASE = 'cubic-bezier(.32,.72,0,1)';
+const calm = matchMedia('(prefers-reduced-motion: reduce)'); // 手機開了「減少動態效果」就不平移
+let endSlide = null;
+
+// 留一份舊畫面往一邊移出，draw() 畫好的新畫面從另一邊移入。dir：1 往後，-1 往前。
+// draw() 必須同步執行，自動播放的聲音才算在這次點擊裡。
+function slide(dir, draw, part = '#view') {
+  if (endSlide) endSlide();
+  const old = $(part);
+  if (!dir || calm.matches || !old) { draw(); return; }
+  const box = old.getBoundingClientRect();
+  const ghost = document.createElement('div');
+  const copy = old.cloneNode(true);
+  ghost.className = 'ghost';
+  ghost.inert = true;
+  [copy, ...copy.querySelectorAll('[id], [data-act]')].forEach((el) => { el.removeAttribute('id'); el.removeAttribute('data-act'); });
+  const drawn = old.querySelectorAll('canvas');
+  copy.querySelectorAll('canvas').forEach((c, i) => { if (c.width && c.height) c.getContext('2d').drawImage(drawn[i], 0, 0); });
+  Object.assign(copy.style, { position: 'absolute', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px` });
+  ghost.append(copy);
+
+  draw();
+  document.body.append(ghost);
+  view.classList.add('moving');
+  const w = innerWidth;
+  const timing = { duration: 340, easing: EASE, fill: 'both' };
+  const out = copy.animate({ transform: ['translateX(0)', `translateX(${-dir * w}px)`] }, timing);
+  const into = ($(part) || view).animate({ transform: [`translateX(${dir * w}px)`, 'translateX(0)'] }, timing);
+  const end = () => {
+    endSlide = null;
+    out.cancel();
+    into.cancel();
+    ghost.remove();
+    view.classList.remove('moving');
+  };
+  endSlide = end;
+  const finish = () => { if (endSlide === end) end(); };
+  into.onfinish = finish;
+  setTimeout(finish, 700); // 保險：動畫被系統暫停時也要恢復可以點擊
+}
+const nextCard = (draw) => slide(1, draw, '#view .card'); // 課程中只移動卡片，上方進度條不動
+
+function show(html, { lesson = false, end = false } = {}) {
   view.innerHTML = html;
   view.classList.toggle('lesson', lesson);
+  view.classList.toggle('end', end);
   tabs.hidden = lesson;
   const p = $('.pad', view);
   pad = p ? mountPad(p) : null;
@@ -107,12 +152,17 @@ function show(html, { lesson = false } = {}) {
 }
 
 function go(name) {
-  tab = name;
-  ses = null;
-  stop();
-  render();
-  scrollTo(0, 0);
-  view.focus({ preventScroll: true });
+  const order = [...tabs.children].map((b) => b.dataset.v);
+  // 離開課程或完成畫面算是往前退；其他依底部選單的左右順序
+  const dir = ses || view.classList.contains('end') ? -1 : Math.sign(order.indexOf(name) - order.indexOf(tab));
+  slide(dir, () => {
+    tab = name;
+    ses = null;
+    stop();
+    render();
+    scrollTo(0, 0);
+    view.focus({ preventScroll: true });
+  });
 }
 
 function render() {
@@ -349,7 +399,7 @@ function finish() {
     </div>
     ${s.missed.size ? `<section class="sec"><h2>明天會再複習</h2><div class="chips">${[...s.missed].map(chip).join('')}</div></section>` : ''}
     <button type="button" class="btn main wide" data-act="tab" data-v="today">回到今日</button>
-  </div>`);
+  </div>`, { end: true });
   scrollTo(0, 0);
   view.focus({ preventScroll: true });
 }
@@ -387,7 +437,7 @@ function openDetail(id) {
   const c = BY_ID.get(id);
   const card = state.cards[id];
   const flagged = state.flags[id] !== undefined;
-  sheet.innerHTML = `<div class="card">
+  sheet.innerHTML = `<div class="grip" aria-hidden="true"></div><div class="card">
     ${padHtml(id)}
     <p class="sound">${c.romaji}</p>
     <div class="row"><button type="button" class="btn" data-act="say-card" data-v="${id}">聽發音</button></div>
@@ -407,6 +457,58 @@ function openDetail(id) {
   pad = mountPad($('.pad', sheet));
   autoSay(id);
 }
+
+let closing = null;
+function closeSheet() {
+  if (!sheet.open || closing) return;
+  if (calm.matches) { sheet.close(); return; }
+  sheet.style.setProperty('--dim', 0);
+  closing = sheet.animate({ transform: [sheet.style.transform || 'translateY(0)', 'translateY(100%)'] }, { duration: 240, easing: 'ease-out', fill: 'forwards' });
+  closing.onfinish = () => sheet.close();
+}
+
+// 往下滑關閉：內容已經在最上面，或手指按在上緣的橫條時，視窗跟著手指移動
+let drag = null;
+sheet.addEventListener('touchstart', (e) => {
+  if (drag && drag.on) settle(false);
+  drag = null;
+  const t = e.touches[0];
+  if (e.touches.length > 1 || closing || e.target.closest('.tracing canvas, input')) return;
+  drag = { x: t.clientX, y: t.clientY, grip: !!e.target.closest('.grip'), on: false, by: 0, trail: [] };
+}, { passive: true });
+
+sheet.addEventListener('touchmove', (e) => {
+  if (!drag) return;
+  const dx = e.touches[0].clientX - drag.x;
+  const dy = e.touches[0].clientY - drag.y;
+  if (!drag.on) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) return; // 手指輕微晃動仍算點擊
+    if (dy <= Math.abs(dx) || (!drag.grip && sheet.scrollTop > 0)) { drag = null; return; } // 一般捲動
+    drag.on = true;
+    release(false);
+    sheet.getAnimations().forEach((a) => a.finish());
+    sheet.style.transition = 'none';
+  }
+  if (e.cancelable) e.preventDefault();
+  const by = Math.max(0, dy);
+  drag.by = by;
+  drag.trail.push([e.timeStamp, by]);
+  sheet.style.transform = `translateY(${by}px)`;
+  sheet.style.setProperty('--dim', Math.max(0.2, 1 - by / sheet.offsetHeight));
+}, { passive: false });
+
+function settle(done, at = 0) {
+  const { by, trail } = drag;
+  const last = trail.filter(([t]) => at - t < 100); // 只看放開前 0.1 秒的速度，停住後才放開不算甩
+  const flick = last.length > 1 && (by - last[0][1]) / (at - last[0][0]) > 0.3;
+  drag = null;
+  sheet.style.transition = '';
+  if (done && (by > 110 || (flick && by > 20))) { closeSheet(); return; }
+  sheet.style.transform = '';
+  sheet.style.removeProperty('--dim');
+}
+sheet.addEventListener('touchend', (e) => { if (drag && drag.on) settle(true, e.timeStamp); drag = null; });
+sheet.addEventListener('touchcancel', () => { if (drag && drag.on) settle(false); drag = null; });
 
 /* ---------- 進度 ---------- */
 
@@ -549,15 +651,15 @@ function setTracing(btn) {
 
 const ACTIONS = {
   tab: (v) => go(v),
-  start: startLesson,
-  free: startFree,
-  extra() { logDay({ extra: Math.max(0, srs.dayLog(state, today()).news - state.settings.newPerDay - srs.dayLog(state, today()).extra) + 5, quizDone: false }); persist(); startLesson(); },
+  start: () => slide(1, startLesson),
+  free: () => slide(1, startFree),
+  extra() { logDay({ extra: Math.max(0, srs.dayLog(state, today()).news - state.settings.newPerDay - srs.dayLog(state, today()).extra) + 5, quizDone: false }); persist(); slide(1, startLesson); },
   quit: () => go('today'),
   reveal() { ses.open = true; drawLesson({ keep: true }); autoSay(ses.queue[ses.i]); },
-  grade: gradeCard,
-  learned,
+  grade: (v) => nextCard(() => gradeCard(v)),
+  learned: () => nextCard(learned),
   answer,
-  next: advance,
+  next: () => nextCard(advance),
   say: (v) => say(v),
   'say-card': (v) => sayCard(v),
   trace: (_, b) => setTracing(b),
@@ -566,9 +668,9 @@ const ACTIONS = {
   script(v) { chart.script = v; renderChart(); },
   type(v) { chart.type = v; renderChart(); },
   detail: openDetail,
-  close: () => sheet.close(),
-  flag(id) { state.flags[id] = $('#flag-note').value.trim().slice(0, 200); persist(); sheet.close(); toast('已標記，可以在「設定」看到清單'); },
-  unflag(id) { delete state.flags[id]; persist(); sheet.close(); toast('已取消標記'); },
+  close: closeSheet,
+  flag(id) { state.flags[id] = $('#flag-note').value.trim().slice(0, 200); persist(); closeSheet(); toast('已標記，可以在「設定」看到清單'); },
+  unflag(id) { delete state.flags[id]; persist(); closeSheet(); toast('已取消標記'); },
   export: doExport,
   import: () => $('#import-file').click(),
   'restore-import'() {
@@ -586,7 +688,7 @@ const ACTIONS = {
 };
 
 document.addEventListener('click', (e) => {
-  if (e.target === sheet) { sheet.close(); return; } // 點背景關閉
+  if (e.target === sheet) { closeSheet(); return; } // 點背景關閉
   const b = e.target.closest('[data-act]');
   if (b && !b.disabled && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset.v, b);
 });
@@ -603,6 +705,9 @@ document.addEventListener('change', (e) => {
 });
 
 sheet.addEventListener('close', () => {
+  if (closing) closing.cancel();
+  closing = null;
+  sheet.removeAttribute('style');
   stop();
   sheet.replaceChildren();
   if (!ses && (tab === 'chart' || tab === 'settings')) render();

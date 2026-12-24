@@ -1,5 +1,6 @@
 // 用瀏覽器開 tests/index.html 執行。只測純函式，不會動到學習進度。
 import { CARDS, BY_ID, CONFUSABLE, chartRows, toKatakana, spokenText } from '../js/kana.js';
+import { CLIPS, CLIPS_URL, CLIPS_RATE } from '../js/clips.js';
 import * as srs from '../js/srs.js';
 import { sanitize, emptyState } from '../js/store.js';
 
@@ -29,6 +30,15 @@ test('平假名與 Unicode 的五十音順序一致', () => {
   eq(seion, 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん');
   const daku = CARDS.filter((c) => c.script === 'h' && c.type === 'daku').map((c) => c.id).join('');
   eq(daku, 'がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ');
+});
+test('每個假名都有內建發音，片段不重疊', () => {
+  CARDS.forEach((c) => ok(Object.hasOwn(CLIPS, spokenText(c)), `${c.id} 沒有音檔`));
+  eq(Object.keys(CLIPS).length, 101);
+  let end = 0;
+  for (const [k, [start, len]] of Object.entries(CLIPS)) {
+    ok(start >= end && len > 0.25 && len < 0.9, `${k} 的位置 ${start}＋${len}`);
+    end = start + len;
+  }
 });
 test('羅馬拼音符合子音＋母音規則', () => {
   const special = { し: 'shi', ち: 'chi', つ: 'tsu', ふ: 'fu', を: 'o', ん: 'n', じ: 'ji', ぢ: 'ji', づ: 'zu' };

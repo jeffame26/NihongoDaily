@@ -7,7 +7,7 @@
 - 平假名、片假名共 208 個（清音、濁音、半濁音、拗音），附字源、例字、易混淆提示
 - 每日課程：複習 → 新的假名 → 小測驗（聽音選字、看字選音、看音選字）
 - 間隔複習：記得就拉長間隔，忘了隔天再出現；每日複習有上限
-- 日文發音（使用裝置內建語音）、手指描寫
+- 日文發音（單音用內建音檔，音量一致；例字用裝置的日文語音）、手指描寫
 - 五十音表、連續天數、最近七天練習量、容易忘記的假名
 - 匯出／匯入備份、標記有誤的內容
 
@@ -41,7 +41,8 @@ python -m http.server 8765 --bind 127.0.0.1
 | `js/kana.js` | 五十音資料。假名本身是備份的鍵值，不要更改 |
 | `js/srs.js` | 複習排程、每日課程、出題（純函式） |
 | `js/store.js` | 進度儲存、匯出、匯入檢查 |
-| `js/speech.js` | 日文朗讀 |
+| `js/speech.js` | 播放單音與例字 |
+| `audio/kana.wav`、`js/clips.js` | 單音音檔與位置索引，由 `tools/make_audio.py` 產生，不要手動修改 |
 | `js/trace.js` | 描寫 |
 | `js/app.js` | 畫面與操作 |
 | `sw.js` | 離線快取 |
@@ -49,4 +50,10 @@ python -m http.server 8765 --bind 127.0.0.1
 ## 注意
 
 - 進度只存在裝置裡，不會上傳。刪除 APP 或清除網站資料時會一起消失，請定期匯出備份。
-- 內建語音的重音偶爾不自然，教材也可能有錯，請以字典為準。
+- 語音都是合成的，重音偶爾不自然，教材也可能有錯，請以字典為準。
+
+## 單音音檔
+
+`audio/kana.wav` 由 VOICEVOX 產生（**VOICEVOX:九州そら**）。要使用這些音檔，請標示來源，並遵守 [VOICEVOX 利用規約](https://voicevox.hiroshiba.jp/term/) 與 [音源利用規約](https://zunko.jp/con_ongen_kiyaku.html)。
+
+要換聲音時，先啟動 VOICEVOX，再執行 `python tools/make_audio.py --speaker 編號 --credit "VOICEVOX:聲音名稱"`，並更新上面的來源標示。

@@ -1,8 +1,9 @@
 import { CARDS, BY_ID, chartRows, spokenText } from './kana.js';
 import * as srs from './srs.js';
 import * as store from './store.js';
-import { speak, stop, hasVoice } from './speech.js';
+import { speak, stop as stopSound, hasVoice, hasKana } from './speech.js';
 import { mountPad } from './trace.js';
+import { VOICE_CREDIT } from './clips.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const view = $('#view');
@@ -53,11 +54,23 @@ function toast(text, action) {
   if (!action || !action.stay) toastTimer = setTimeout(() => $('#toast').replaceChildren(), action ? 9000 : 4500);
 }
 
-const say = (text) => {
-  if (!speak(text, state.settings.rate)) toast('這個裝置沒有日文語音。iPhone 可到「設定 → 輔助使用」的語音選項下載日文。');
-};
-const sayCard = (id) => say(spokenText(BY_ID.get(id)));
-const autoSay = (id) => { if (state.settings.autoplay && hasVoice()) sayCard(id); };
+// 播放中的發音按鈕會變色，播完恢復
+let playTimer = 0;
+function unmark() {
+  clearTimeout(playTimer);
+  document.querySelectorAll('.playing').forEach((b) => b.classList.remove('playing'));
+}
+function stop() { stopSound(); unmark(); }
+
+function play(text, act, value, failed) {
+  unmark();
+  document.querySelectorAll(`[data-act="${act}"]`).forEach((b) => { if (b.dataset.v === value) b.classList.add('playing'); });
+  playTimer = setTimeout(unmark, 8000); // 有些手機不會通知播放結束
+  speak(text, { rate: state.settings.rate, onend: unmark, onfail() { unmark(); toast(failed); } });
+}
+const say = (text) => play(text, 'say', text, '這個裝置沒有日文語音。iPhone 可到「設定 → 輔助使用」的語音選項下載日文。');
+const sayCard = (id) => play(spokenText(BY_ID.get(id)), 'say-card', id, '聲音沒有播放成功，請再按一次。');
+const autoSay = (id) => { if (state.settings.autoplay && hasKana()) sayCard(id); };
 
 const padHtml = (id) =>
   `<div class="pad"><span lang="ja" class="${id.length > 1 ? 'two' : ''}">${esc(id)}</span><canvas aria-hidden="true"></canvas></div>`;
@@ -130,7 +143,7 @@ function renderToday() {
   const list = [];
   if (p.reviews.length || log.reviews) list.push(step('複習', '看假名，想讀音，再自己評分', p.reviews.length, !p.reviews.length));
   if (p.news.length || log.news) list.push(step('新的假名', p.news.length ? `<span lang="ja">${p.news.map(esc).join('　')}</span>` : `今天學了 ${log.news} 個`, p.news.length, !p.news.length));
-  if (p.quiz || log.quizDone) list.push(step('小測驗', hasVoice() ? '聽音選字、看字選音' : '看字選音、看音選字', '1 回', log.quizDone));
+  if (p.quiz || log.quizDone) list.push(step('小測驗', hasKana() ? '聽音選字、看字選音' : '看字選音、看音選字', '1 回', log.quizDone));
 
   const notes = [];
   if (loaded.problem) notes.push(`<p>${esc(loaded.problem)}</p>`);
@@ -172,7 +185,7 @@ function setPhase(phase, queue) {
 }
 
 function beginQuiz() {
-  setPhase('quiz', srs.buildQuiz(state, today(), { audio: hasVoice(), free: ses.free }));
+  setPhase('quiz', srs.buildQuiz(state, today(), { audio: hasKana(), free: ses.free }));
 }
 
 function nextPhase() {
@@ -293,7 +306,7 @@ function drawQuiz() {
       <button type="button" class="btn main wide" data-act="next">下一題</button>
       ${ok || !c.tip ? '' : `<p class="soft">${esc(c.tip)}</p>`}` : ''}
   </div></div>`, { lesson: true });
-  if (q.type === 'listen' && !ses.answer && hasVoice()) sayCard(q.id);
+  if (q.type === 'listen' && !ses.answer && hasKana()) sayCard(q.id);
 }
 
 function answer(id) {
@@ -445,9 +458,10 @@ function renderSettings() {
     <section class="set">
       <label for="set-newPerDay"><span>每天新的假名</span>${sel('newPerDay', [[3, '3 個'], [5, '5 個'], [8, '8 個'], [10, '10 個']])}</label>
       <label for="set-reviewLimit"><span>每天複習上限<small>漏掉幾天時，不會一次全部堆上來</small></span>${sel('reviewLimit', [[30, '30 張'], [60, '60 張'], [100, '100 張']])}</label>
-      <label for="set-rate"><span>朗讀速度</span>${sel('rate', [[0.6, '慢'], [0.8, '稍慢'], [1, '正常']])}</label>
+      <label for="set-rate"><span>例字朗讀速度<small>單音的速度是固定的</small></span>${sel('rate', [[0.6, '慢'], [0.8, '稍慢'], [1, '正常']])}</label>
       <label for="set-autoplay"><span>自動播放發音</span><input type="checkbox" id="set-autoplay" data-set="autoplay" ${s.autoplay ? 'checked' : ''}></label>
-      <div><span>日文語音<small>${hasVoice() ? '可以使用。聽不到時，檢查靜音開關和音量。' : '找不到日文語音，聽力題會改成其他題型。'}</small></span><button type="button" class="btn" data-act="say" data-v="こんにちは">試聽</button></div>
+      <div><span>單音發音<small>聽不到時，檢查靜音開關和音量</small></span><button type="button" class="btn" data-act="say-card" data-v="あ">試聽</button></div>
+      <div><span>例字語音<small>${hasVoice() ? '使用這支手機的日文語音' : '找不到日文語音，例字無法播放'}</small></span><button type="button" class="btn" data-act="say" data-v="こんにちは">試聽</button></div>
     </section>
     <section class="sec"><h2>備份</h2>
       <p class="soft">進度只存在這支手機裡。刪除 APP 或清除網站資料時會一起消失，建議定期匯出。${state.lastBackup ? `上次匯出：${esc(state.lastBackup)}` : '還沒有匯出過。'}</p>
@@ -459,6 +473,7 @@ function renderSettings() {
       <button type="button" class="btn" data-act="copy-flags">複製清單</button></section>` : ''}
     <section class="sec"><h2>重新開始</h2>
       <button type="button" class="btn danger" data-act="reset">清除所有進度</button></section>
+    <p class="soft">單音發音：<span lang="ja">${VOICE_CREDIT}</span></p>
   </div>`);
 }
 
@@ -506,6 +521,24 @@ function reset() {
 }
 
 /* ---------- 事件 ---------- */
+
+// 按下回饋：iPhone 上 :active 不可靠，而且輕點太短看不到，所以自己加上並至少保留一小段時間
+let pressed = null;
+function release(delay) {
+  if (!pressed) return;
+  const { el, at } = pressed;
+  pressed = null;
+  setTimeout(() => el.classList.remove('press'), delay ? Math.max(0, 140 - (performance.now() - at)) : 0);
+}
+document.addEventListener('pointerdown', (e) => {
+  release(false);
+  const el = e.isPrimary && e.button === 0 && e.target.closest('button, summary');
+  if (!el || el.disabled) return;
+  el.classList.add('press');
+  pressed = { el, at: performance.now() };
+});
+document.addEventListener('pointerup', () => release(true));
+document.addEventListener('pointercancel', () => release(false)); // 變成捲動畫面，不算按下
 
 function setTracing(btn) {
   const on = pad.toggle();
